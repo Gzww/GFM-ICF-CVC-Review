@@ -1,0 +1,7 @@
+operating_level,certified_safe,max_inband_dwell_ms,tail_voltage_ripple_pu,recovery_time_ms,fault_voltage_pu
+Level_0,False,6.2,0.19,,0.8031
+Level_1,True,26.2,0.1481,41.1,0.8038
+Level_2,True,34.2,0.1284,56.0,0.8049
+Level_3,False,6.1,0.128,,0.8049
+Level_4,False,5.5,0.183,,0.8069
+Level_5,False,7.2,0.1308,,0.8064

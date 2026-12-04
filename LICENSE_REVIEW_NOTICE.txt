@@ -1,0 +1,22 @@
+PEER-REVIEW EVALUATION & POST-ACCEPTANCE OPEN-SOURCE RELEASE NOTICE
+===================================================================
+
+1. Purpose During Peer Review
+This repository provides an executable simulation and benchmark verification
+package strictly for scholarly peer-review evaluation while the companion
+manuscript is under review.
+
+2. Pre-Acceptance Code Protection
+Because the companion manuscript has not yet been formally accepted for
+publication, the core simulation and control engine (`engine/icfcvc_engine/`)
+is distributed in compiled, binary-protected form (compatible with Python 3.11
+on Windows x86_64, Linux x86_64, macOS Apple Silicon arm64, and macOS x86_64).
+All benchmark evaluation scripts in `scripts/` execute genuine time-domain
+simulations through this engine so reviewers can independently verify every
+quantitative benchmark, sensitivity trend, robustness test, and result figure.
+
+3. Full Open-Source Release Upon Acceptance
+Immediately upon formal acceptance of the manuscript, this repository will be
+updated with the complete, unencrypted, human-readable, and fully editable
+source code (including all control modules, network models, Simulink benchmark
+files, and figure-generation scripts) under a standard open-source license.
