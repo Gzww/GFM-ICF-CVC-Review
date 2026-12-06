@@ -1,0 +1,4 @@
+strategy,safe_states,total_states,doa_volume_pct,expansion_vs_circular,Strategy
+icf_cvc,960,1040,92.31,5.82,ICF-CVC (Proposed)
+circular_clipping,165,1040,15.87,1.0,Circular clipping
+cross_forming,113,1040,10.87,0.68,Cross-forming

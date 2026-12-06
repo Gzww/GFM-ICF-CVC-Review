@@ -1,0 +1,7 @@
+operating_level,crossover_freq_hz,phase_margin_deg,closed_loop_peak_db,above_60deg_criterion
+Level_05,1.52,83.71,-1.27,True
+Level_1,3.02,77.55,-0.26,True
+Level_2,5.87,66.12,-0.01,True
+Level_3,8.46,56.31,0.53,False
+Level_4,10.77,48.08,1.81,False
+Level_5,14.71,35.31,4.61,False

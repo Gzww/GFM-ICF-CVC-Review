@@ -1,0 +1,5 @@
+scr,xr,spectral_radius,voltage_rmse_pu,angle_rmse_deg,peak_current_gap_pu,both_recovered
+1.15,0.85,0.978044,0.003483,0.188,0.000436,False
+1.45,0.85,0.976774,0.002394,0.121,0.000512,True
+1.9,0.85,0.974914,0.001756,0.0992,0.000395,True
+2.15,0.85,0.973898,0.00172,0.1053,0.00279,True

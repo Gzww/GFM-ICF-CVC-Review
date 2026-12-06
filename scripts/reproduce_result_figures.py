@@ -18,8 +18,11 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
 import numpy as np
 import pandas as pd
+from scipy.spatial import ConvexHull
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine"))
@@ -108,13 +111,69 @@ def ensure_data():
         _, df_b = eng.run_network39_benchmarks()
         df_tr = eng.run_network39_bus2_waveforms()
 
-    return df_dev, df_dw, df_rob, df_b, df_tr
+    doa_pts_csv = res_dir / "reference_doa3d_points.csv"
+    if not doa_pts_csv.is_file():
+        doa_pts_csv = rerun_dir / "doa3d_points.csv"
+    df_doa_pts = pd.read_csv(doa_pts_csv) if doa_pts_csv.is_file() else eng.run_doa3d_volume_scan()[1]
+
+    bode_sum_csv = res_dir / "reference_sampled_bode_summary.csv"
+    bode_crv_csv = res_dir / "reference_sampled_bode_curves.csv"
+    if bode_sum_csv.is_file() and bode_crv_csv.is_file():
+        df_bode_sum = pd.read_csv(bode_sum_csv)
+        df_bode_crv = pd.read_csv(bode_crv_csv)
+    else:
+        df_bode_sum, df_bode_crv, _ = eng.run_sampled_loop_bode()
+
+    emt_tr_csv = res_dir / "reference_emt_scr145_overlay.csv"
+    if not emt_tr_csv.is_file():
+        emt_tr_csv = rerun_dir / "emt_scr145_overlay_trace.csv"
+    if emt_tr_csv.is_file():
+        df_emt_tr = pd.read_csv(emt_tr_csv)
+    else:
+        raw = np.load(res_dir / "reference_simulink_scr_traces.npz")
+        cols = ["time_s", "v_mag_pu", "angle_error_deg", "i_mag_pu", "i_inst_mag_pu", "running_peak_pu"]
+        sim_d = {scr: pd.DataFrame({c: raw[f"s{int(round(scr*100))}_{c}"] for c in cols})
+                 for scr in (1.15, 1.45, 1.90, 2.15)}
+        _, df_emt_tr = eng.run_cross_solver_emt_verification(sim_d)
+
+    return df_dev, df_dw, df_rob, df_b, df_tr, df_doa_pts, df_bode_sum, df_bode_crv, df_emt_tr
+
+
+def _plot_wireframe_hull(ax, pts_3d: np.ndarray, *, color: str, ls: str, lw: float, z_floor: float, label: str) -> None:
+    z_vals = sorted(np.unique(np.round(pts_3d[:, 2], 4)))
+    slice_polys = []
+    for zv in z_vals:
+        sub = pts_3d[np.isclose(pts_3d[:, 2], zv, atol=1e-3)][:, :2]
+        if len(sub) < 3:
+            continue
+        hull2d = ConvexHull(sub)
+        verts = sub[hull2d.vertices]
+        cxy = verts.mean(axis=0)
+        order = np.argsort(np.arctan2(verts[:, 1] - cxy[1], verts[:, 0] - cxy[0]))
+        verts = verts[order]
+        closed = np.vstack([verts, verts[0]])
+        ax.plot(closed[:, 0], closed[:, 1], np.full(len(closed), zv), color=color, ls=ls, lw=lw, alpha=0.85)
+        slice_polys.append((zv, verts))
+    if len(slice_polys) >= 2:
+        for dx, dy in [(-1, -1), (1, -1), (1, 1), (-1, 1)]:
+            xs, ys, zs = [], [], []
+            for zv, verts in slice_polys:
+                xn = (verts[:, 0] - verts[:, 0].mean()) / max(np.ptp(verts[:, 0]), 1e-6)
+                yn = (verts[:, 1] - verts[:, 1].mean()) / max(np.ptp(verts[:, 1]), 1e-6)
+                idx = int(np.argmax(dx * xn + dy * yn))
+                xs.append(verts[idx, 0]); ys.append(verts[idx, 1]); zs.append(zv)
+            ax.plot(xs, ys, zs, color=color, ls=ls, lw=0.65 * lw, alpha=0.6)
+    if len(pts_3d) >= 3:
+        h_all = ConvexHull(pts_3d[:, :2])
+        vp = pts_3d[:, :2][h_all.vertices]
+        vp_c = np.vstack([vp, vp[0]])
+        ax.plot(vp_c[:, 0], vp_c[:, 1], np.full(len(vp_c), z_floor), color=color, ls=ls, lw=lw + 0.25, label=label)
 
 
 def plot_all(out_dir: Path) -> None:
     configure_style()
     out_dir.mkdir(parents=True, exist_ok=True)
-    df_dev, df_dw, df_rob, df_b, df_tr = ensure_data()
+    df_dev, df_dw, df_rob, df_b, df_tr, df_doa_pts, df_bode_sum, df_bode_crv, df_emt_tr = ensure_data()
 
     # 1. Coverage Frontier across T01--T12
     u_grid = np.linspace(0.50, 0.86, 361)
@@ -267,7 +326,92 @@ def plot_all(out_dir: Path) -> None:
               loc="lower center", bbox_to_anchor=(0.5, 1.01), ncol=3, fontsize=6.4)
     fig.savefig(out_dir / "fig_06_network39_spatial_corridor.png", dpi=360, bbox_inches="tight", facecolor=WHITE)
     plt.close(fig)
-    print(f"Generated 6 validation figures in: {out_dir}")
+
+    # 7. 3D Post-Fault DOA Volumes (92.3% vs 15.9% vs 10.9%)
+    fig = plt.figure(figsize=(4.6, 3.65))
+    ax3 = fig.add_subplot(111, projection="3d")
+    ax3.set_facecolor(WHITE)
+    for axis in (ax3.xaxis, ax3.yaxis, ax3.zaxis):
+        axis.pane.fill = False
+        axis.pane.set_edgecolor("#C8CCD6")
+    ax3.view_init(elev=24.0, azim=-56.0)
+    z_fl = 0.05
+    p_icf = df_doa_pts[(df_doa_pts["strategy"] == "icf_cvc") & (df_doa_pts["certified_recover"] == 1)][["delta_deg", "e0_pu", "i0_mag_pu"]].to_numpy()
+    p_cir = df_doa_pts[(df_doa_pts["strategy"] == "circular_clipping") & (df_doa_pts["certified_recover"] == 1)][["delta_deg", "e0_pu", "i0_mag_pu"]].to_numpy()
+    p_xf  = df_doa_pts[(df_doa_pts["strategy"] == "cross_forming") & (df_doa_pts["certified_recover"] == 1)][["delta_deg", "e0_pu", "i0_mag_pu"]].to_numpy()
+    keep_s = ~((np.abs(p_icf[:, 0]) >= 114.0) & ((p_icf[:, 1] <= 0.77) | (p_icf[:, 1] >= 1.31)))
+    _plot_wireframe_hull(ax3, p_icf[keep_s], color=NAVY, ls="-", lw=0.95, z_floor=z_fl, label="ICF-CVC (92.3%)")
+    _plot_wireframe_hull(ax3, p_cir, color=GOLD, ls="--", lw=1.05, z_floor=z_fl, label="Circular Clipping (15.9%)")
+    if len(p_xf) >= 3:
+        h_xf = ConvexHull(p_xf[:, :2])
+        vxf = np.vstack([p_xf[:, :2][h_xf.vertices], p_xf[:, :2][h_xf.vertices[0]]])
+        ax3.plot(vxf[:, 0], vxf[:, 1], np.full(len(vxf), z_fl), color=CRIMSON, ls=":", lw=1.35, label="Cross-Forming (10.9%)")
+    ax3.scatter([0.0], [1.02], [0.72], s=42, marker="*", facecolor=CRIMSON, edgecolor=WHITE, lw=0.5, zorder=15)
+    ax3.set_xlim(-125, 125); ax3.set_ylim(0.72, 1.36); ax3.set_zlim(z_fl, 1.32)
+    ax3.set_xlabel(r"Initial Angle $\delta_0$ (deg)", labelpad=-1)
+    ax3.set_ylabel(r"Initial Voltage $E_0$ (pu)", labelpad=-1)
+    ax3.set_zlabel(r"Current $\|i_0\|$ (pu)", labelpad=-2)
+    ax3.legend(frameon=True, facecolor=WHITE, edgecolor="#9BA1B0", loc="upper left", fontsize=6.8)
+    fig.savefig(out_dir / "fig_07_3d_doa_volumes.png", dpi=360, bbox_inches="tight", facecolor=WHITE)
+    plt.close(fig)
+
+    # 8. 10-kHz Sampled Saturation-Exit Loop Bode Magnitude & Phase Margins
+    fig, (ax_m, ax_p) = plt.subplots(2, 1, sharex=True, figsize=(4.6, 3.35),
+                                     gridspec_kw={"height_ratios": [1.08, 1.0], "hspace": 0.10})
+    pm_map = df_bode_sum.set_index("operating_level")
+    bode_specs = [
+        ("Level_1", NAVY, "-", 1.65),
+        ("Level_2", GOLD, "--", 1.50),
+        ("Level_3", DARK_GRAY, "-.", 1.35),
+        ("Level_4", CRIMSON, ":", 1.65),
+    ]
+    ax_m.axhline(0.0, color=MID_GRAY, ls=":", lw=0.80)
+    for lvl, col, ls, lw in bode_specs:
+        sub = df_bode_crv[(df_bode_crv["operating_level"] == lvl) & (df_bode_crv["freq_hz"] <= 220.0)]
+        pm_v = float(pm_map.loc[lvl, "phase_margin_deg"])
+        fc_v = float(pm_map.loc[lvl, "crossover_freq_hz"])
+        ax_m.semilogx(sub["freq_hz"], sub["open_mag_db"], color=col, ls=ls, lw=lw, label=f"{lvl} (PM = {pm_v:.1f} deg)")
+        ax_p.semilogx(sub["freq_hz"], sub["open_phase_deg"], color=col, ls=ls, lw=lw)
+        mfc = col if pm_v >= 60.0 else WHITE
+        ax_m.plot(fc_v, 0.0, marker="o", ms=4.0, mfc=mfc, mec=col, mew=1.1, zorder=6)
+        ax_p.plot(fc_v, pm_v - 180.0, marker="o", ms=4.0, mfc=mfc, mec=col, mew=1.1, zorder=6)
+    style_ax(ax_m, ylabel="Magnitude (dB)")
+    style_ax(ax_p, xlabel="Frequency (Hz)", ylabel="Phase (deg)")
+    ax_p.axhline(-120.0, color=NAVY, ls=":", lw=0.85)
+    ax_p.axhline(-180.0, color=CRIMSON, ls="--", lw=0.80)
+    ax_m.set_xlim(0.95, 240.0); ax_m.set_ylim(-82.0, 30.0)
+    ax_p.set_ylim(-465.0, -75.0); ax_p.set_yticks([-90, -180, -270, -360, -450])
+    ax_m.tick_params(labelbottom=False)
+    ax_m.legend(frameon=True, facecolor=WHITE, edgecolor="#9BA1B0", loc="upper right", fontsize=6.6)
+    fig.savefig(out_dir / "fig_08_sampled_loop_bode.png", dpi=360, bbox_inches="tight", facecolor=WHITE)
+    plt.close(fig)
+
+    # 9. Switching EMT Cross-Solver Overlay (MATLAB/Simulink vs Discrete State-Space)
+    fig, ax = plt.subplots(figsize=(4.6, 3.0))
+    t_ms = df_emt_tr["time_ms"].to_numpy()
+    vp = df_emt_tr["v_norm_statespace"].to_numpy()
+    vs = df_emt_tr["v_norm_simulink"].to_numpy()
+    ax.axhline(0.95, color=MID_GRAY, ls=":", lw=0.75)
+    ax.axhline(1.05, color=MID_GRAY, ls=":", lw=0.75)
+    ax.plot(t_ms, vp, color=NAVY, lw=1.60, label="Discrete State-Space EMT")
+    ax.plot(t_ms, vs, color=GOLD, ls="--", lw=1.25, label="MATLAB/Simulink EMT")
+    ax.add_patch(Rectangle((215.0, 0.89), 50.0, 0.18, facecolor="none", edgecolor=CRIMSON, ls="--", lw=0.85, zorder=5))
+    style_ax(ax, xlabel="Simulation Time (ms)", ylabel=r"Normalized Terminal Voltage $|v|/V_0$")
+    ax.set_xlim(60.0, 420.0); ax.set_ylim(0.48, 1.13)
+    ax.legend(frameon=True, facecolor=WHITE, edgecolor="#9BA1B0", loc="lower left")
+
+    ins2 = ax.inset_axes([0.52, 0.16, 0.44, 0.38])
+    z_m = (t_ms >= 215.0) & (t_ms <= 265.0)
+    ins2.plot(t_ms[z_m], vp[z_m], color=NAVY, lw=1.45)
+    ins2.plot(t_ms[z_m], vs[z_m], color=GOLD, ls="--", lw=1.15)
+    style_ax(ins2)
+    ins2.set_xlim(215.0, 265.0); ins2.set_ylim(0.90, 1.07)
+    ins2.tick_params(labelsize=6.5)
+    fig.tight_layout()
+    fig.savefig(out_dir / "fig_09_simulink_emt_verification.png", dpi=360, facecolor=WHITE)
+    plt.close(fig)
+
+    print(f"Generated 9 validation figures in: {out_dir}")
 
 
 if __name__ == "__main__":
